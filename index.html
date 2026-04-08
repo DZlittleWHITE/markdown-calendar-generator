@@ -1,0 +1,249 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+ <meta charset="UTF-8">
+ <meta name="viewport" content="width=device-width, initial-scale=1.0">
+ <title>Markdown 日曆與事項生成器</title>
+ <script src="https://cdn.tailwindcss.com"></script>
+ <script src="https://unpkg.com/lunar-javascript/lunar.js"></script>
+ <style>
+ ::-webkit-scrollbar { width: 8px; height: 8px; }
+ ::-webkit-scrollbar-track { background: #f1f1f1; border-radius: 4px; }
+ ::-webkit-scrollbar-thumb { background: #c1c1c1; border-radius: 4px; }
+ ::-webkit-scrollbar-thumb:hover { background: #a8a8a8; }
+ </style>
+</head>
+<body class="bg-gray-50 text-gray-800 font-sans min-h-screen p-4 md:p-8">
+
+ <div class="max-w-7xl mx-auto space-y-6">
+ <!-- 標題與年份設置 -->
+ <div class="bg-white p-6 rounded-xl shadow-sm border border-gray-200 flex flex-col md:flex-row items-center justify-between gap-4">
+ <div>
+ <h1 class="text-2xl font-bold text-gray-900">📅 Markdown 跨年日曆生成器</h1>
+ <p class="text-sm text-gray-500 mt-1">支持批量貼上大段文字，自動識別日期與節日（如：05-01 聚餐 / 除夕 回家）</p>
+ </div>
+ <div class="flex items-center gap-3">
+ <label for="yearInput" class="font-medium">年份:</label>
+ <input type="number" id="yearInput" class="border border-gray-300 rounded-lg px-3 py-2 w-24 focus:outline-none focus:ring-2 focus:ring-blue-500" value="2024" onchange="app.generate()">
+ </div>
+ </div>
+
+ <div class="grid grid-cols-1 lg:grid-cols-12 gap-6">
+ <!-- 左側：事項輸入區 (大段文本解析) -->
+ <div class="lg:col-span-4 space-y-4">
+ <div class="flex items-center justify-between">
+ <h2 class="text-lg font-bold">📝 事項輸入 (自動解析)</h2>
+ <button onclick="app.addCategory()" class="text-sm bg-green-100 text-green-700 hover:bg-green-200 px-3 py-1 rounded-full font-medium transition-colors">
+ + 新增分類
+ </button>
+ </div>
+
+ <div id="categoriesContainer" class="space-y-4">
+ <!-- 分類卡片將由 JS 動態生成 -->
+ </div>
+ </div>
+
+ <!-- 右側：Markdown 生成區 -->
+ <div class="lg:col-span-8 flex flex-col h-[800px]">
+ <div class="flex items-center justify-between mb-2">
+ <h2 class="text-lg font-bold">📄 Markdown 輸出 (實時預覽)</h2>
+ <button onclick="app.copyMarkdown()" class="text-sm bg-gray-200 text-gray-700 hover:bg-gray-300 px-3 py-1 rounded-full font-medium transition-colors">
+ 複製代碼
+ </button>
+ </div>
+ <textarea id="markdownOutput" class="flex-1 w-full p-4 border border-gray-300 rounded-xl font-mono text-sm bg-gray-900 text-gray-100 focus:outline-none focus:ring-2 focus:ring-blue-500 resize-none shadow-inner" placeholder="生成的 Markdown 將顯示在這裡，您可以直接編輯..."></textarea>
+ </div>
+ </div>
+ </div>
+
+ <script>
+ const app = {
+ categories: [
+ { 
+ id: 1, 
+ name: '工作項目', 
+ rawText: "2024-05-01 产品发布会\n05-03 团队聚餐\n端午节 发放节日福利" 
+ },
+ { 
+ id: 2, 
+ name: '个人安排', 
+ rawText: "除夕 回家过年\n正月初二 走亲戚\n2024/10/01 国庆旅行" 
+ }
+ ],
+
+ init() {
+ document.getElementById('yearInput').value = new Date().getFullYear();
+ this.renderCategories();
+ this.generate();
+ },
+
+ renderCategories() {
+ const container = document.getElementById('categoriesContainer');
+ container.innerHTML = '';
+
+ this.categories.forEach((cat, catIndex) => {
+ const card = document.createElement('div');
+ card.className = 'bg-white border border-gray-200 rounded-xl shadow-sm overflow-hidden flex flex-col';
+
+ // Header
+ const header = document.createElement('div');
+ header.className = 'bg-gray-50 px-4 py-3 border-b border-gray-200 flex justify-between items-center';
+ header.innerHTML = `
+ <input type="text" value="${cat.name}" onchange="app.updateCategoryName(${catIndex}, this.value)" class="font-bold bg-transparent border-none focus:ring-0 p-0 text-gray-700 w-3/4">
+ <button onclick="app.removeCategory(${catIndex})" class="text-red-400 hover:text-red-600" title="刪除分類">✕</button>
+ `;
+ card.appendChild(header);
+
+ // Textarea for bulk input
+ const body = document.createElement('div');
+ body.className = 'p-0 flex-1';
+ body.innerHTML = `
+ <textarea 
+ oninput="app.updateCategoryText(${catIndex}, this.value)" 
+ class="w-full h-40 p-3 text-sm border-none focus:ring-0 resize-y bg-white" 
+ placeholder="請輸入事項，每行一項。\n格式：日期/節日 事項內容\n例如：\n05-01 勞動節放假\n除夕 全家吃團圓飯"
+ >${cat.rawText}</textarea>
+ `;
+ card.appendChild(body);
+ container.appendChild(card);
+ });
+ },
+
+ addCategory() {
+ this.categories.push({ id: Date.now(), name: '新分類', rawText: '' });
+ this.renderCategories();
+ },
+
+ removeCategory(index) {
+ this.categories.splice(index, 1);
+ this.renderCategories();
+ this.generate();
+ },
+
+ updateCategoryName(index, name) {
+ this.categories[index].name = name;
+ this.generate();
+ },
+
+ updateCategoryText(index, text) {
+ this.categories[index].rawText = text;
+ this.generate(); // 實時更新 Markdown
+ },
+
+ // 解析大段文本，提取出 [{ dateKey, text, categoryName }]
+ parseAllEvents(baseYear) {
+ const allEvents = [];
+ this.categories.forEach(cat => {
+ const lines = cat.rawText.split('\n');
+ lines.forEach(line => {
+ const trimmed = line.trim();
+ if (!trimmed) return;
+
+ // 以第一個空格或 Tab 作為分隔符
+ const firstSpace = trimmed.search(/\s/);
+ if (firstSpace > -1) {
+ let dateKey = trimmed.substring(0, firstSpace).trim();
+ const text = trimmed.substring(firstSpace + 1).trim();
+
+ // 標準化日期格式 (將 05/01 或 5-1 轉為 MM-DD)
+ const dateMatch = dateKey.match(/^(?:(\d{4})[-/年])?(\d{1,2})[-/月](\d{1,2})日?$/);
+ if (dateMatch) {
+ const y = dateMatch[1] || baseYear;
+ const m = String(dateMatch[2]).padStart(2, '0');
+ const d = String(dateMatch[3]).padStart(2, '0');
+ dateKey = `${y}-${m}-${d}`;
+ }
+ allEvents.push({ dateKey, text, categoryName: cat.name });
+ }
+ });
+ });
+ return allEvents;
+ },
+
+ getNextSpringFestival(year) {
+ let d = new Date(year + 1, 0, 1);
+ for(let i=0; i<60; i++) {
+ let lunar = Lunar.fromDate(d);
+ if(lunar.getMonth() === 1 && lunar.getDay() === 1) return d;
+ d.setDate(d.getDate() + 1);
+ }
+ return new Date(year + 1, 1, 15);
+ },
+
+ formatDate(d) {
+ return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
+ },
+
+ generate() {
+ const year = parseInt(document.getElementById('yearInput').value);
+ if(isNaN(year)) return;
+
+ const startDate = new Date(year, 0, 1);
+ const endDate = this.getNextSpringFestival(year);
+
+ // 解析所有分類的文本
+ const parsedEvents = this.parseAllEvents(year);
+
+ let md = `### ${year}年至${year+1}年春節 日曆與事項安排\n\n`;
+ md += `| 日期 | 星期 | 農曆 | 節假日 | 事項安排 |\n`;
+ md += `| :--- | :--- | :--- | :--- | :--- |\n`;
+
+ let currentDate = new Date(startDate);
+ const weekdays = ['日', '一', '二', '三', '四', '五', '六'];
+
+ while (currentDate <= endDate) {
+ const dateStr = this.formatDate(currentDate);
+ const shortDateStr = `${String(currentDate.getMonth()+1).padStart(2,'0')}-${String(currentDate.getDate()).padStart(2,'0')}`;
+ const weekStr = weekdays[currentDate.getDay()];
+
+ const lunar = Lunar.fromDate(currentDate);
+ const solar = Solar.fromDate(currentDate);
+
+ let lunarStr = lunar.getMonthInChinese() + '月' + lunar.getDayInChinese();
+ if(lunar.getDay() === 1) lunarStr = '**' + lunarStr + '**';
+
+ let holidays = [];
+ holidays.push(...lunar.getFestivals());
+ holidays.push(...solar.getFestivals());
+
+ const holiday = HolidayUtil.getHoliday(dateStr);
+ if (holiday && !holiday.isWork() && !holidays.includes(holiday.getName())) {
+ holidays.push(holiday.getName() + '(休)');
+ }
+
+ // 香港部分假期簡化
+ const m = currentDate.getMonth() + 1, d = currentDate.getDate();
+ if(m===7 && d===1) holidays.push('香港回歸');
+ if(m===12 && d===25) holidays.push('聖誕節');
+
+ let holidayStr = [...new Set(holidays)].join('，');
+
+ // 匹配當天的事項 (匹配 YYYY-MM-DD, MM-DD, 農曆名稱, 或節假日名稱)
+ const todayEvents = parsedEvents.filter(ev => {
+ return ev.dateKey === dateStr || 
+ ev.dateKey === shortDateStr ||
+ lunarStr.includes(ev.dateKey) ||
+ holidays.some(h => h.includes(ev.dateKey));
+ });
+
+ let eventsStr = todayEvents.map(ev => `**[${ev.categoryName}]** ${ev.text}`).join('<br>');
+
+ md += `| ${dateStr} | ${weekStr} | ${lunarStr} | ${holidayStr} | ${eventsStr} |\n`;
+ currentDate.setDate(currentDate.getDate() + 1);
+ }
+
+ document.getElementById('markdownOutput').value = md;
+ },
+
+ copyMarkdown() {
+ const md = document.getElementById('markdownOutput');
+ md.select();
+ document.execCommand('copy');
+ alert('Markdown 代碼已複製到剪貼簿！');
+ }
+ };
+
+ window.onload = () => app.init();
+ </script>
+</body>
+</html>
